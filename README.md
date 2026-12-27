@@ -17,7 +17,12 @@ certificate SAN as
 That identity is part of the registry's trusted-publisher check and the signer that
 clients pin. See the registry [publish API design](https://github.com/carina-rs/registry/blob/main/docs/publish-api-design.md#oidc-%E3%81%AB%E3%82%88%E3%82%8B%E3%82%A2%E3%82%AF%E3%82%BB%E3%82%B9%E5%85%83%E3%81%AE%E8%AA%8D%E8%A8%BC)
 and protocol [§3, "Signer identity"](https://github.com/carina-rs/registry/blob/main/docs/protocol.md#signer-identity).
-The reusable build workflow therefore has no OIDC permission.
+The registry signature is therefore never made in the reusable build workflow.
+
+The build workflow does create a GitHub artifact attestation for the WASM and the
+docs bundle, in a separate `attest` job. There the reusable workflow's identity is
+the one we want: the attestation's signer is this repository's
+`.github/workflows/build.yml`. See [Artifact attestation](#artifact-attestation).
 
 ## Caller contract
 
@@ -50,6 +55,39 @@ The release workflow should trigger on `v*` tag pushes and reserve manual dispat
 for yank. Dispatch yank with the `v<version>` tag selected as the workflow ref; the
 environment and the tag check reject branches. The `provider` value is also the
 artifact prefix, so the Cargo binary and release files use the same name.
+
+### Artifact attestation
+
+For release builds (`wasm-only: false`), `build.yml` attests the WASM and the docs
+bundle with [`actions/attest`](https://github.com/actions/attest) after both are
+built. The job that calls it must grant:
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+```
+
+Without them the `attest` job fails, and the GitHub release is not created.
+`wasm-only` calls skip the job and need only `contents: read`.
+
+To check a file downloaded from a provider's GitHub release, look up the commit of
+the release tag, then require that tag, that commit and this build workflow:
+
+```bash
+commit=$(gh api repos/<owner>/<provider repo>/commits/v<version> --jq .sha) &&
+gh attestation verify <provider>-v<version>.wasm \
+  --repo <owner>/<provider repo> \
+  --source-ref refs/tags/v<version> \
+  --source-digest "$commit" \
+  --signer-workflow carina-rs/provider-release/.github/workflows/build.yml
+```
+
+The docs bundle, `<provider>-v<version>-docs.tar.gz`, is checked the same way. Keep
+the `&&`: if the lookup fails, `$commit` can be empty, and gh skips the check for an
+empty digest. The registry does not use this attestation; it checks the cosign
+signature made by `publish`.
 
 ### Re-runs
 
@@ -184,6 +222,8 @@ Composite actions run with the caller job's permissions, environment variables,
 action can therefore mint a registry OIDC token for that provider. Pin this
 repository by full commit SHA. Nothing from a new revision reaches a caller until
 the caller bumps that SHA; review the full diff of all components before doing so.
-Keep `id-token: write` off the build and GitHub release jobs. The registry audience
+Keep `id-token: write` off the GitHub release job. The job that calls `build.yml`
+grants it for a release, but inside `build.yml` only the `attest` job receives it;
+the jobs that run provider code are limited to `contents: read`. The registry audience
 and write endpoints are fixed by the actions so a registry-scoped token cannot be
 redirected to another host.

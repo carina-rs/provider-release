@@ -16,6 +16,11 @@ jobs:
   build:
     name: Build
     if: github.event_name == 'push'
+    # Used only by build.yml's attest job; its build jobs keep `contents: read`.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     # replace with a full commit SHA of carina-rs/provider-release
     # Use the same SHA in CI and commit .github/wasm-toolchain with one exact
     # Rust version (for example, 1.95.0); the workflow reads it after checkout.
