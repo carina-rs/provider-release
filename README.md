@@ -45,6 +45,8 @@ The provider repository must:
   A bundle without it is shown with a flat Resources and Data Sources list;
 - provide `docs-generate` for release builds, which generates the docs and should
   fail when committed generated files are stale;
+- grant the attestation permissions on the release job that calls `build.yml`, as
+  described in [Artifact attestation](#artifact-attestation);
 - define a GitHub environment named `release` and restrict it to `v*` tags; and
 - configure the provider's
   [trusted-publisher entry](https://github.com/carina-rs/registry/blob/main/docs/publish-api-design.md)
@@ -70,7 +72,12 @@ permissions:
 ```
 
 Without them the `attest` job fails, and the GitHub release is not created.
-`wasm-only` calls skip the job and need only `contents: read`.
+`wasm-only` calls skip the job and need only `contents: read`, so CI does not catch
+a missing grant: add it in the same PR that bumps the SHA. A re-run uses the
+workflow file of the tag and cannot pick up a later fix.
+
+GitHub offers artifact attestations for public repositories on all current plans;
+a private or internal provider repository needs GitHub Enterprise Cloud.
 
 To check a file downloaded from a provider's GitHub release, look up the commit of
 the release tag, then require that tag, that commit and this build workflow:
@@ -96,6 +103,11 @@ first. Do not use "Re-run all jobs" for a tag: when rebuilt bytes differ, the
 workflow fails in Create Release by design and publish does not run. The tag's
 assets were uploaded from an earlier build and are never replaced. If the registry
 already has this version, nothing needs to be done; otherwise cut a new version.
+The rebuilt files are attested before that failure, so a valid attestation shows
+that this workflow built a file from the tag, not that the file was released.
+
+Re-running only a failed `attest` job is safe: it reuses the checksums of the files
+already built in that run.
 
 Callers must keep the `release-${{ github.ref }}` concurrency group from
 [`examples/release.yml`](examples/release.yml), because the asset check and upload
